@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Фаза 0 — проверка доступности</title>
+<style>
+  :root { --bg:#f7f7f5; --card:#fff; --text:#1d1d1b; --muted:#6b6b66; --line:#e4e4df;
+          --ok:#1f7a3a; --bad:#b3261e; --warn:#9a6700; --accent:#2b5fd9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:720px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  h2 { font-size:18px; margin:0 0 12px; }
+  .sub { color:var(--muted); margin:0 0 24px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+  label { display:block; font-size:14px; color:var(--muted); margin:12px 0 4px; }
+  input, select { width:100%; padding:10px 12px; font:inherit; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  button { font:inherit; padding:10px 16px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; margin:12px 8px 0 0; }
+  button.secondary { background:#fff; color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  td { padding:8px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
+  td.st { white-space:nowrap; text-align:right; font-weight:600; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .muted { color:var(--muted); }
+  .hint { font-size:14px; color:var(--muted); margin-top:8px; }
+  #log { font:13px/1.45 ui-monospace,Menlo,Consolas,monospace; background:#f2f2ef; border-radius:8px; padding:12px; white-space:pre-wrap; min-height:48px; margin-top:12px; }
+  textarea { width:100%; min-height:180px; font:13px/1.45 ui-monospace,Menlo,Consolas,monospace; padding:12px; border:1px solid var(--line); border-radius:8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Фаза 0: проверка доступности</h1>
+  <p class="sub">Страница проверяет, работают ли нужные сервисы из вашей сети. Займёт 3–5 минут. Пожалуйста, <b>выключите VPN</b> перед проверкой.</p>
+
+  <section>
+    <h2>0. О вас</h2>
+    <label for="isp">Ваш интернет-провайдер</label>
+    <select id="isp">
+      <option value="">— выберите —</option>
+      <option>Белтелеком (byfly)</option><option>A1 (домашний)</option><option>A1 (мобильный)</option>
+      <option>МТС (мобильный)</option><option>life:) (мобильный)</option><option>другой</option>
+    </select>
+    <label for="ispOther">Если «другой» — какой</label>
+    <input id="ispOther" placeholder="например, Атлант Телеком">
+    <p class="hint">Страница открыта на: <b id="hostName"></b></p>
+  </section>
+
+  <section>
+    <h2>1. Доступность сервисов</h2>
+    <p class="hint" style="margin-top:0">Проверяем, отвечают ли серверы сервисов, которые мы рассматриваем для приложения. Сам факт, что вы видите эту страницу, уже значит, что текущий хостинг работает.</p>
+    <table id="netTable"></table>
+    <button id="runNet">Запустить проверку</button>
+  </section>
+
+  <section>
+    <h2>2. Регистрация и запись в базу</h2>
+    <p class="hint" style="margin-top:0" id="authIntro">Создайте тестовый аккаунт на свою обычную почту (Gmail, Яндекс, Mail.ru и т.п.). Если организатор включил подтверждение по почте — придёт письмо со ссылкой; если нет — вход произойдёт сразу.</p>
+    <div id="authBox">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="email">
+      <label for="password">Пароль (минимум 6 символов, тестовый — не используйте настоящий)</label>
+      <input id="password" type="password" autocomplete="new-password">
+      <button id="signUp">Зарегистрироваться</button>
+      <button id="signIn" class="secondary">Войти</button>
+    </div>
+    <div id="sessionBox" hidden>
+      <p>Вы вошли как <b id="who"></b>.</p>
+      <button id="writeRow">Записать тестовую строку в базу</button>
+      <button id="signOut" class="secondary">Выйти</button>
+    </div>
+    <div id="log"></div>
+  </section>
+
+  <section>
+    <h2>3. Отчёт</h2>
+    <p class="hint" style="margin-top:0">Нажмите «Собрать отчёт», скопируйте текст и отправьте его организатору теста.</p>
+    <button id="buildReport">Собрать отчёт</button>
+    <button id="copyReport" class="secondary">Скопировать</button>
+    <textarea id="report" readonly style="margin-top:12px"></textarea>
+  </section>
+</main>
+
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script>
+(function () {
+  const cfg = window.PHASE0_CONFIG || {};
+  const configured = cfg.SUPABASE_URL && !cfg.SUPABASE_URL.includes("YOUR-PROJECT-REF")
+                   && cfg.SUPABASE_ANON_KEY && !cfg.SUPABASE_ANON_KEY.includes("YOUR-");
+  const $ = (id) => document.getElementById(id);
+  $("hostName").textContent = location.host || "(локальный файл)";
+
+  // ---------- Журнал результатов (идёт в отчёт) ----------
+  const results = { net: {}, auth: [] };
+  function log(msg, cls) {
+    const t = new Date().toLocaleTimeString("ru-RU");
+    const line = document.createElement("div");
+    if (cls) line.className = cls;
+    line.textContent = `[${t}] ${msg}`;
+    $("log").appendChild(line);
+    results.auth.push(`[${t}] ${msg}`);
+  }
+
+  // ---------- 1. Сетевые проверки ----------
+  // fetch в режиме no-cors: если сервер ответил хоть как-то — запрос завершается
+  // (ответ «непрозрачный», но соединение было). Если адрес заблокирован —
+  // получаем сетевую ошибку или таймаут.
+  const targets = [
+    configured && { key: "supabase-project", name: "Ваш проект Supabase (API, вход, база)", url: cfg.SUPABASE_URL.replace(/\/$/, "") + "/auth/v1/health", critical: true },
+    { key: "supabase-site", name: "Supabase — сайт и панель управления", url: "https://supabase.com/" },
+    { key: "firebase-auth", name: "Firebase — сервис входа (Google)", url: "https://identitytoolkit.googleapis.com/" },
+    { key: "firestore", name: "Firebase — база Firestore (Google)", url: "https://firestore.googleapis.com/" },
+    { key: "github-pages", name: "GitHub Pages (хостинг)", url: "https://pages.github.com/" },
+    { key: "netlify", name: "Netlify (хостинг)", url: "https://app.netlify.com/" },
+    { key: "cloudflare", name: "Cloudflare Pages (хостинг)", url: "https://pages.cloudflare.com/" },
+    { key: "vercel", name: "Vercel (хостинг)", url: "https://vercel.com/" },
+    { key: "jsdelivr", name: "jsDelivr (CDN для библиотек)", url: "https://cdn.jsdelivr.net/npm/" },
+  ].filter(Boolean);
+
+  function renderNetTable() {
+    $("netTable").innerHTML = targets.map(t =>
+      `<tr><td>${t.name}${t.critical ? " <b>★</b>" : ""}<div class="muted" style="font-size:13px">${t.url}</div></td>` +
+      `<td class="st" id="st-${t.key}"><span class="muted">—</span></td></tr>`).join("");
+    if (!configured) {
+      $("netTable").insertAdjacentHTML("beforeend",
+        `<tr><td colspan="2" class="warn">Проект Supabase ещё не подключён (config.js) — проверка вашего проекта пропущена.</td></tr>`);
+    }
+  }
+
+  async function probe(url, timeoutMs = 10000) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const t0 = performance.now();
+    try {
+      await fetch(url + (url.includes("?") ? "&" : "?") + "_=" + Date.now(), { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
+      return { ok: true, ms: Math.round(performance.now() - t0) };
+    } catch (e) {
+      return { ok: false, reason: e.name === "AbortError" ? "таймаут" : "нет соединения" };
+    } finally { clearTimeout(timer); }
+  }
+
+  async function runNet() {
+    $("runNet").disabled = true;
+    await Promise.all(targets.map(async t => {
+      const cell = $("st-" + t.key);
+      cell.innerHTML = `<span class="muted">проверяю…</span>`;
+      const r = await probe(t.url);
+      results.net[t.name] = r.ok ? `OK (${r.ms} мс)` : `НЕДОСТУПНО (${r.reason})`;
+      cell.innerHTML = r.ok ? `<span class="ok">доступен · ${r.ms} мс</span>`
+                            : `<span class="bad">недоступен · ${r.reason}</span>`;
+    }));
+    $("runNet").disabled = false;
+  }
+  renderNetTable();
+  $("runNet").onclick = runNet;
+
+  // ---------- 2. Регистрация и запись ----------
+  let sb = null;
+  if (!configured) {
+    $("authIntro").innerHTML = `<span class="warn">Проект Supabase не подключён: заполните config.js (см. README).</span>`;
+    ["signUp", "signIn"].forEach(id => $(id).disabled = true);
+  } else if (!window.supabase) {
+    $("authIntro").innerHTML = `<span class="bad">Не загрузилась библиотека vendor/supabase.js — проверьте, что папка vendor выложена вместе со страницей.</span>`;
+    ["signUp", "signIn"].forEach(id => $(id).disabled = true);
+  } else {
+    sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY);
+    sb.auth.onAuthStateChange((event, session) => {
+      showSession(session);
+      if (event === "SIGNED_IN" && /type=signup|access_token|code=/.test(location.hash + location.search)) {
+        log("Вход по ссылке из письма выполнен — письмо дошло и подтверждение работает.", "ok");
+        history.replaceState(null, "", location.pathname);
+      }
+    });
+    sb.auth.getSession().then(({ data }) => showSession(data.session));
+  }
+
+  function showSession(session) {
+    const on = !!(session && session.user);
+    $("authBox").hidden = on;
+    $("sessionBox").hidden = !on;
+    if (on) $("who").textContent = session.user.email;
+  }
+
+  const ispValue = () => $("isp").value === "другой" ? ("другой: " + ($("ispOther").value || "?")) : ($("isp").value || "не указан");
+  const errText = (e) => (e && (e.message || e.error_description)) || String(e);
+
+  $("signUp").onclick = async () => {
+    const email = $("email").value.trim(), password = $("password").value;
+    if (!email || password.length < 6) return log("Введите email и пароль (минимум 6 символов).", "warn");
+    log("Регистрирую " + email + " …");
+    try {
+      const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: location.origin + location.pathname } });
+      if (error) return log("Ошибка регистрации: " + errText(error), "bad");
+      if (data.session) log("Аккаунт создан, вход выполнен сразу (подтверждение почты отключено в проекте).", "ok");
+      else log("Аккаунт создан. Проверьте почту (и папку «Спам») и откройте ссылку из письма. Затем вернитесь на эту страницу. Отметьте, сколько минут шло письмо.", "ok");
+    } catch (e) { log("Сетевая ошибка при регистрации: " + errText(e), "bad"); }
+  };
+
+  $("signIn").onclick = async () => {
+    const email = $("email").value.trim(), password = $("password").value;
+    if (!email || !password) return log("Введите email и пароль.", "warn");
+    try {
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) log("Ошибка входа: " + errText(error) + (/confirm/i.test(errText(error)) ? " — почта ещё не подтверждена." : ""), "bad");
+      else log("Вход по паролю выполнен.", "ok");
+    } catch (e) { log("Сетевая ошибка при входе: " + errText(e), "bad"); }
+  };
+
+  $("writeRow").onclick = async () => {
+    try {
+      const ins = await sb.from("phase0_checks").insert({ isp: ispValue(), host: location.host, note: navigator.userAgent.slice(0, 200) });
+      if (ins.error) return log("Ошибка записи в базу: " + errText(ins.error), "bad");
+      const sel = await sb.from("phase0_checks").select("id, host, created_at").order("created_at", { ascending: false }).limit(5);
+      if (sel.error) return log("Запись прошла, но чтение не удалось: " + errText(sel.error), "bad");
+      log(`Запись в базу и чтение работают. Ваших записей видно: ${sel.data.length} (последняя с ${sel.data[0] && sel.data[0].host}).`, "ok");
+    } catch (e) { log("Сетевая ошибка при работе с базой: " + errText(e), "bad"); }
+  };
+
+  $("signOut").onclick = async () => { await sb.auth.signOut(); log("Вы вышли."); };
+
+  // ---------- 3. Отчёт ----------
+  $("buildReport").onclick = () => {
+    const lines = [
+      "ОТЧЁТ ФАЗЫ 0",
+      "Время: " + new Date().toLocaleString("ru-RU"),
+      "Хостинг страницы: " + (location.host || "локальный файл"),
+      "Провайдер: " + ispValue(),
+      "Браузер: " + navigator.userAgent,
+      "",
+      "— Доступность сервисов —",
+      ...(Object.keys(results.net).length ? targets.filter(t => results.net[t.name]).map(t => `${t.name}: ${results.net[t.name]}`) : ["(проверка не запускалась)"]),
+      "",
+      "— Регистрация и база —",
+      ...(results.auth.length ? results.auth : ["(не проверялось)"]),
+    ];
+    $("report").value = lines.join("\n");
+  };
+  $("copyReport").onclick = async () => {
+    if (!$("report").value) $("buildReport").click();
+    try { await navigator.clipboard.writeText($("report").value); $("copyReport").textContent = "Скопировано"; }
+    catch { $("report").select(); document.execCommand("copy"); }
+    setTimeout(() => $("copyReport").textContent = "Скопировать", 2000);
+  };
+})();
+</script>
+</body>
+</html>
